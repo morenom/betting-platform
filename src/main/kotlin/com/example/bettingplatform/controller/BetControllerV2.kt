@@ -4,6 +4,7 @@ import com.example.bettingplatform.model.dto.BetStatusResponse
 import com.example.bettingplatform.model.dto.PlaceBetRequest
 import com.example.bettingplatform.model.dto.PlaceBetResponseV2
 import com.example.bettingplatform.service.BettingService
+import io.github.resilience4j.ratelimiter.annotation.RateLimiter
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
@@ -40,12 +41,18 @@ class BetControllerV2(
      * Places a new bet with enhanced response (V2).
      *
      * Unlike V1, this returns complete bet information in the response.
+     *
+     * **Rate Limiting**:
+     * - Limited to 10 requests per 60 seconds
+     * - If limit exceeded: Returns HTTP 429 with fallback response
+     * - Protects system from abuse and overload
      */
     @PostMapping
     @Operation(
         summary = "Place a new bet (V2)",
-        description = "Creates a bet with PENDING status. Returns complete bet information."
+        description = "Creates a bet with PENDING status. Returns complete bet information. Rate limited."
     )
+    @RateLimiter(name = "bettingApi", fallbackMethod = "placeBetFallback")
     fun placeBet(@Valid @RequestBody request: PlaceBetRequest): ResponseEntity<PlaceBetResponseV2> {
         val bet = bettingService.placeBetAsync(request)
 
@@ -82,5 +89,29 @@ class BetControllerV2(
     fun getUserBets(@PathVariable userId: Long): ResponseEntity<List<BetStatusResponse>> {
         val bets = bettingService.getUserBets(userId)
         return ResponseEntity.ok(bets)
+    }
+
+    /**
+     * Fallback method when rate limit is exceeded (V2).
+     *
+     * Returns enhanced error response with HTTP 429.
+     */
+    private fun placeBetFallback(
+        request: PlaceBetRequest,
+        exception: Throwable
+    ): ResponseEntity<PlaceBetResponseV2> {
+        val response = PlaceBetResponseV2(
+            betId = 0,
+            status = com.example.bettingplatform.model.BetStatus.REJECTED,
+            message = "Rate limit exceeded. Too many requests. Please try again in a moment. (Limit: 10 requests per 60 seconds)",
+            amount = request.amount,
+            oddValue = java.math.BigDecimal.ZERO,
+            potentialWin = java.math.BigDecimal.ZERO,
+            placedAt = java.time.Instant.now()
+        )
+
+        return ResponseEntity
+            .status(429) // HTTP 429 Too Many Requests
+            .body(response)
     }
 }
